@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from pathlib import Path
+import unittest
 
+from git_hook_doctor.config import parse_config
 from git_hook_doctor.git import (
+    GitInvocationError,
     _parse_config_output,
     discover_repository,
     parse_git_version,
@@ -33,6 +35,25 @@ class GitUtilitiesTests(GitRepositoryTestCase):
         entries = _parse_config_output(raw, with_scope=False)
         self.assertEqual("unknown", entries[0].scope)
         self.assertEqual(".githooks", entries[0].value)
+
+    def test_bare_hook_booleans_are_distinct_from_explicit_empty_values(self) -> None:
+        with (self.repo / ".git" / "config").open("a", encoding="utf-8") as config:
+            config.write('\n[hook "lint"]\n\tenabled\n\tparallel\n'
+                         '[hook "pre-commit"]\n\tenabled =\n')
+        entries = read_relevant_config(discover_repository(self.repo))
+        parsed = parse_config(entries)
+        hook = parsed.hooks["lint"]
+        self.assertTrue(hook.is_enabled)
+        self.assertEqual("true", hook.parallel.value)
+        self.assertFalse(parsed.event_settings["pre-commit"].is_enabled)
+        self.assertTrue(hook.enabled.origin)
+
+    def test_bare_boolean_without_scope_preserves_other_parse_errors(self) -> None:
+        raw = b"file:.git/config\0hook.pre-push.enabled\0"
+        entry, = _parse_config_output(raw, with_scope=False)
+        self.assertEqual(("unknown", "true"), (entry.scope, entry.value))
+        with self.assertRaises(GitInvocationError):
+            _parse_config_output(b"file:.git/config\0hook.lint.command\0", with_scope=False)
 
     def test_discover_repository_uses_effective_hooks_path(self) -> None:
         self.git("config", "core.hooksPath", ".githooks")

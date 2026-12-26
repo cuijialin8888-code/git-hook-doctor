@@ -146,9 +146,13 @@ def _parse_config_output(data: bytes, *, with_scope: bool) -> list[ConfigEntry]:
         key_bytes, separator, value_bytes = pair.partition(b"\n")
         if not separator:
             key_bytes, separator, value_bytes = pair.partition(b"\r")
-        if not separator:
-            raise GitInvocationError("Could not split a Git config key/value record")
         key = _decode(key_bytes).rstrip("\r")
+        if not separator:
+            # Git omits the separator for a bare boolean. An explicit "key ="
+            # retains its separator and the empty value means false.
+            if not re.fullmatch(r"hook\..+\.(enabled|parallel)", key, re.IGNORECASE):
+                raise GitInvocationError("Could not split a Git config key/value record")
+            value_bytes = b"true"
         value = _decode(value_bytes)
         entries.append(ConfigEntry(scope=scope, origin=origin, key=key, value=value))
     return entries
